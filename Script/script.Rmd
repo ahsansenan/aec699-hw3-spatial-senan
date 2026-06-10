@@ -1,12 +1,12 @@
 ---
 title: "Spatial analysis and regression"
 author: 
-  name: Your Name Here
+  name: Ahsan Senan
   affiliation: Oregon State University
-date: "22 May 2026"  # can also use: # </br>`r format(Sys.time(), '%d %B %Y')`
+date: "10 June 2026"
 output:
   html_document:
-    theme: flatly  # you can experiment with other themes! for example, yeti
+    theme: flatly
     highlight: haddock 
     toc: yes
     toc_depth: 3
@@ -23,6 +23,7 @@ knitr::opts_chunk$set(
   message = FALSE  # suppress messages (e.g. about namespace conflicts)
   ) 
 knitr::opts_chunk$set(cache=TRUE) 
+knitr::opts_knit$set(root.dir = "C:/Users/ahsan/OneDrive/Documents/aec699-hw3-spatial-senan/Data")
 ```
 
 ## Goal and requirements
@@ -55,9 +56,9 @@ It is a good idea to load your libraries at the top of the Rmd document so that 
 *Hint: I have only added the libraries needed to download and read the data. You will need to load additional libraries to complete this assignment. Add them here once you discover that you need them.* 
 
 ```{r libs, cache=FALSE}
-if (!require("pacman")) install.packages("pacman")  # install the pacman package if necessary
-pacman::p_load(here,tidyverse)  # install other packages using pacman::p_load()
-`%ni%` <- Negate(`%in%`)  # "not in" function
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(tidyverse, exactextractr, fixest, ggspatial, here, mapview, sf, terra)
+`%ni%` <- Negate(`%in%`)
 ```
 
 ### Read in the data
@@ -65,7 +66,7 @@ pacman::p_load(here,tidyverse)  # install other packages using pacman::p_load()
 The following chunks will set up the file structure for the assignment. Adjust to make sure it matches your working directory. 
 
 ```{r set_direc, output=FALSE}
-setwd(here("assignments/assignment3"))
+#setwd(here("Data"))
 
 # set up folders
 if (!dir.exists("raw_data")) dir.create("raw_data")
@@ -97,11 +98,11 @@ county_pop <- read_csv("county_pop.csv")
 Next, we will read in a county shapefile from the US Census. 
 
 ```{r census_shp}
-download.file("https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_county_20m.zip",
-              "raw_data/census/cb_2020_us_county_20m.zip")
-unzip("raw_data/census/cb_2020_us_county_20m.zip",exdir="raw_data/census")
+if (!file.exists("raw_data/census/cb_2020_us_county_20m.shp")) {
+  download.file("https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_county_20m.zip", "raw_data/census/cb_2020_us_county_20m.zip")
+  unzip("raw_data/census/cb_2020_us_county_20m.zip",exdir="raw_data/census")
+}
 ```
-
 Lastly, we will use a few rasters from the [PRISM weather data](https://prism.oregonstate.edu), which is maintained at Oregon State University. This data is the most widely used climate data for United States-focused research, for example appearing in seminal climate economics papers like Schlenker and Roberts (2009) and Deschênes and Greenstone (2011). We will read in rasters for *climate normals*, which is the average temperature over 1990 to 2020, as well as *realized daily maximum temperature*. Both of these rasters are reported at a monthly level. We will pull information for January and July as representative "winter" and "summer" months. 
 
 ```{r prism}
@@ -131,10 +132,14 @@ tmax_file_dest <-
     ".zip"
   )
 for (i in 1:length(norm_file_src)){
-  download.file(norm_file_src[i], norm_file_dest[i])
-  unzip(norm_file_dest[i],exdir="raw_data/prism/normal")
-  download.file(tmax_file_src[i], tmax_file_dest[i])
-  unzip(tmax_file_dest[i],exdir="raw_data/prism/tmax")
+  if (!file.exists(norm_file_dest[i])) {
+    download.file(norm_file_src[i], norm_file_dest[i])
+    unzip(norm_file_dest[i],exdir="raw_data/prism/normal")
+  }
+  if (!file.exists(tmax_file_dest[i])) {
+    download.file(tmax_file_src[i], tmax_file_dest[i])
+    unzip(tmax_file_dest[i],exdir="raw_data/prism/tmax")
+  }
 }
 ```
 
@@ -150,25 +155,66 @@ For the first part, read in the county shapefile. Print its output.
 
 *Hint: The relevant function is sf::read_sf().*
 
-**Written answer.**
+```{r}
+counties <- read_sf("raw_data/census")
+
+mapview(counties)
+```
+**This shows all the counties in USA.**
+
+
 
 ### (1b) Limiting to the contiguous United States
 
 We will limit attention to the contiguous United States. Investigate if there are any extra states in your data and get rid of the non-contiguous states. (You can keep DC. It is contiguous.) Confirm that you have restricted attention to the contiguous United States with a simple ggplot. It does not need to be pretty. We are just exploring data at this stage.
 
-**Written answer here.**
+```{r}
+unique(counties$STATE_NAME)
+```
+**There are three states that are not part of contiguous USA: Puerto Rico, Hawaii, and Alaska.**
+
+```{r}
+USA <- counties %>% 
+  filter(STATE_NAME %ni% c("Puerto Rico", "Hawaii", "Alaska"))
+
+mapview(USA)
+
+ggplot(data = USA) +
+  geom_sf() +
+  theme_minimal()
+```
+**We now have a dataset, USA, which only includes the contiguous USA.**
+
+
 
 ### (1c) Verifying information about the data
 
 What coordinate reference system are the data in? How do you know? 
 
-**Written answer here.**
+```{r}
+st_crs(USA)
+```
+**We are using the NAD83 CRS.**
+
+
 
 ### (1d) Reprojecting our data
 
 Reproject the county data into a flat projection. I suggest US Albers Equal Area Conic ("EPSG:5070"). While you are at it, arrange the data by `GEOID`, which is the 5-digit county FIPS code. You should be able to pipe it so it is one command. Confirm the coordinate reference system with `st_crs()`. 
 
-**Written answer here.**
+```{r}
+EPSG_USA <- USA %>%
+  st_transform("EPSG:5070") %>%
+  arrange(GEOID)
+
+st_crs(EPSG_USA)
+
+mapview(EPSG_USA)
+```
+
+**The projection is now in EPSG:5070.**
+
+
 
 ### (1e) Matching climate data to our counties
 
@@ -176,13 +222,36 @@ Write a function that reads in the monthly climate normals and temperature data.
 
 *Hint: Use lapply() %>% bind_rows() or a purrr equivalent to create a county x month panel.*
 
-**Written answer here.**
+```{r}
+get_climate <- function(m) {
+  norm_rast <- rast(paste0("raw_data/prism/normal/prism_tmax_us_25m_2020", m, "_avg_30y.tif"))
+  tmax_rast <- rast(paste0("raw_data/prism/tmax/prism_tmax_us_25m_2025", m, ".tif"))
+  counties_proj <- st_transform(EPSG_USA, crs(norm_rast))
+  tibble(
+    GEOID = counties_proj$GEOID,
+    month = m,
+    tmax_normal = exact_extract(norm_rast, counties_proj, "mean", progress = FALSE),
+    tmax_2025 = exact_extract(tmax_rast, counties_proj, "mean", progress = FALSE)
+  )
+}
+
+climate_df <- lapply(months, get_climate) %>% bind_rows()
+
+climate_df
+```
+**The function reads the climate normal and 2025 temperature rasters for a given month, transforms the counties into the rasters' coordinate reference system, and computes the area-weighted county mean with exact_extract(). Applying it over January and July gives 6,216 rows = 3,108 counties x 2 months.**
 
 ### (1f) Spatial object
 
-Join the zonal statistics to the county shapefile if you have not already. Make a conscious choice about whether to store your data in a wide or long format. Print the data and make sure the output shows the relevant data columns. 
+Join the zonal statistics to the county shapefile if you have not already. Make a conscious choice about whether to store your data in a wide or long format. Print the data and make sure the output shows the relevant data columns.
 
-**Written answer here.**
+```{r}
+county_sf <- EPSG_USA %>%
+  left_join(climate_df, by = "GEOID")
+
+county_sf %>% select(GEOID, NAME, month, tmax_normal, tmax_2025)
+```
+**I store the spatial data in long format (one row per county x month, so two rows per county). This makes mapping easy, since I can filter to a month and map a single column. For the regressions in part (3), I will pivot to wide format so that each county is one observation.**
 
 ## (2) Presenting your data
 
@@ -190,50 +259,123 @@ Join the zonal statistics to the county shapefile if you have not already. Make 
 
 Map the January climate normal from 1990 to 2020 at the county level. Make the map presentable. You can use nicer color scales than the default; consider `scale_fill_viridis_c()`, for example. You might also center the title using `theme()` commands. Or, you could get rid of the grid lines and axis text. It is up to you. 
 
-Which areas have the harshest winters? 
+Which areas have the harshest winters?
 
-**Written answer here.**
+```{r}
+ggplot(county_sf %>% filter(month == "01")) +
+  geom_sf(aes(fill = tmax_normal), color = NA) +
+  scale_fill_viridis_c(name = "Tmax (°C)") +
+  labs(title = "January maximum temperature, 1990-2020 normal") +
+  theme_void() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+**The harshest winters are in the northern Plains and Upper Midwest (North Dakota and northern Minnesota, where the January normal maximum temperature is around -10°C) along with the northern Rockies and northern New England.**
 
 ### (2b) July climate normal
 
-Map the July climate normal from 1990 to 2020. Make the map presentable. Which areas have the mildest summers? 
+Map the July climate normal from 1990 to 2020. Make the map presentable. Which areas have the mildest summers?
 
-**Written answer here.**
+```{r}
+ggplot(county_sf %>% filter(month == "07")) +
+  geom_sf(aes(fill = tmax_normal), color = NA) +
+  scale_fill_viridis_c(name = "Tmax (°C)", option = "plasma") +
+  labs(title = "July maximum temperature, 1990-2020 normal") +
+  theme_void() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+**The mildest summers are in the high-elevation Rocky Mountain counties of Colorado (e.g., San Juan and Lake counties, with July normal maximum temperatures around 19-20°C) and along the Pacific coast (e.g., San Francisco).**
 
 ### (2c) January 2025
 
-Map the difference between January 2025 and the climate normal for 1990 to 2020. Which areas had a relatively warm January? 
+Map the difference between January 2025 and the climate normal for 1990 to 2020. Which areas had a relatively warm January?
 
-**Written answer here.**
+```{r}
+county_sf <- county_sf %>%
+  mutate(tmax_diff = tmax_2025 - tmax_normal)
+
+ggplot(county_sf %>% filter(month == "01")) +
+  geom_sf(aes(fill = tmax_diff), color = NA) +
+  scale_fill_gradient2(name = "°C", low = "blue", mid = "white", high = "red") +
+  labs(title = "January 2025 minus 1990-2020 normal") +
+  theme_void() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+**January 2025 was colder than the normal for most of the country (about 2°C below on average; only 11% of counties were warmer than normal). The relatively warm areas were on the West Coast, especially California.**
 
 ### (2d) July 2025
 
-Map the difference between July 2025 and the climate normal for 1990 to 2020. Which areas had a relatively warm July? 
+Map the difference between July 2025 and the climate normal for 1990 to 2020. Which areas had a relatively warm July?
 
-**Written answer here.**
+```{r}
+ggplot(county_sf %>% filter(month == "07")) +
+  geom_sf(aes(fill = tmax_diff), color = NA) +
+  scale_fill_gradient2(name = "°C", low = "blue", mid = "white", high = "red") +
+  labs(title = "July 2025 minus 1990-2020 normal") +
+  theme_void() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+**July 2025 was warmer than the normal for about 75% of counties (about 0.6°C above on average). The Northeast — especially Pennsylvania and New York — had the relatively warmest July, while parts of the West and the northern Plains were cooler than normal.**
 
 ## (3) Relating population growth to climate
 
 ### (3a) Merging population
 
-It is a good idea to create a non-spatial dataframe for the regression work we will do. Create a new dataframe (something like `county_df`) where you use `st_drop_geometry()` to get rid of the spatial elements from the county shapefile. Merge the population on. You can also consider dropping extraneous columns. Print your data. 
+It is a good idea to create a non-spatial dataframe for the regression work we will do. Create a new dataframe (something like `county_df`) where you use `st_drop_geometry()` to get rid of the spatial elements from the county shapefile. Merge the population on. You can also consider dropping extraneous columns. Print your data.
 
-**Written answer here.**
+```{r}
+county_df <- county_sf %>%
+  st_drop_geometry() %>%
+  select(GEOID, STATE_NAME, month, tmax_normal, tmax_2025) %>%
+  pivot_wider(names_from = month, values_from = c(tmax_normal, tmax_2025)) %>%
+  left_join(county_pop, by = "GEOID") %>%
+  mutate(pop_change = 100 * (pop_2020 - pop_2000) / pop_2000)
+
+county_df
+```
+**I drop the geometry, pivot to wide format so each county is one row, merge on the population data, and compute the percent population change from 2000 to 2020.**
 
 ### (3b) Regressing population change on climate
 
-Run three regressions. First, regress the percent population change from 2000 to 2020 on January climate normal plus January climate normal squared. Next, do the same for July. Finally, include all of the variables (January and July) in a third regression. Output the results to a regression table. Can you conclude anything from these regressions? 
+Run three regressions. First, regress the percent population change from 2000 to 2020 on January climate normal plus January climate normal squared. Next, do the same for July. Finally, include all of the variables (January and July) in a third regression. Output the results to a regression table. Can you conclude anything from these regressions?
 
-**Written answer here.**
+```{r}
+reg_jan <- feols(pop_change ~ tmax_normal_01 + I(tmax_normal_01^2), data = county_df)
+reg_jul <- feols(pop_change ~ tmax_normal_07 + I(tmax_normal_07^2), data = county_df)
+reg_both <- feols(pop_change ~ tmax_normal_01 + I(tmax_normal_01^2) +
+                    tmax_normal_07 + I(tmax_normal_07^2), data = county_df)
+
+etable(reg_jan, reg_jul, reg_both)
+```
+**Counties with warmer January normals grew faster: the January terms are positive and significant, and they stay significant when July is included, while the July terms mostly lose significance. This is consistent with people moving toward places with mild winters (e.g., the Sun Belt). But these are purely cross-sectional correlations — climate is correlated with many other county characteristics (amenities, coasts, industry) — so we cannot give the coefficients a causal interpretation, and the R-squared is small.**
 
 ### (3c) Investigating "warming" and population growth
 
-Consider an "ad hoc" measure of warming, which is the 2025 temperature minus the 1990-2020 normal. Does this measure correlate with population change for either January or July "warming"? Is this enough evidence to say anything about warming and population growth with this "ad hoc" measure? Use a regression table like in (3d) to provide an answer. 
+Consider an "ad hoc" measure of warming, which is the 2025 temperature minus the 1990-2020 normal. Does this measure correlate with population change for either January or July "warming"? Is this enough evidence to say anything about warming and population growth with this "ad hoc" measure? Use a regression table like in (3d) to provide an answer.
 
-**Written answer here.**
+```{r}
+county_df <- county_df %>%
+  mutate(
+    warming_01 = tmax_2025_01 - tmax_normal_01,
+    warming_07 = tmax_2025_07 - tmax_normal_07
+  )
+
+reg_w01 <- feols(pop_change ~ warming_01, data = county_df)
+reg_w07 <- feols(pop_change ~ warming_07, data = county_df)
+reg_w_both <- feols(pop_change ~ warming_01 + warming_07, data = county_df)
+
+etable(reg_w01, reg_w07, reg_w_both)
+```
+**July "warming" is positively and significantly correlated with population change, while January "warming" is not. But this is not evidence of anything about warming and population growth. The measure is a single year's weather anomaly, not a climate trend, and the timing is backwards: the 2025 anomaly happened after the 2000-2020 population change. The correlation just reflects that the places that happened to have a warm July 2025 (e.g., the Northeast) also happened to grow, and the R-squared is essentially zero.**
 
 ### (3d) A more sophisticated approach
 
-Come up with a more sophisticated econometric method than just regressing on temperature + temperature squared. Present the results in a figure or table. 
+Come up with a more sophisticated econometric method than just regressing on temperature + temperature squared. Present the results in a figure or table.
 
-**Written answer here.**
+```{r}
+reg_fe <- feols(pop_change ~ tmax_normal_01 + I(tmax_normal_01^2) +
+                  tmax_normal_07 + I(tmax_normal_07^2) | STATE_NAME,
+                data = county_df, cluster = ~STATE_NAME)
+
+etable(reg_both, reg_fe)
+```
+**I add state fixed effects and cluster standard errors by state. The fixed effects absorb anything constant within a state (state policy, taxes, regional economic trends), so the climate coefficients are identified only from within-state variation across counties, and clustering accounts for spatially correlated errors within states. Once we compare counties within the same state, all of the climate coefficients become statistically insignificant. This suggests the strong January result in (3b) was driven by broad cross-state (regional) differences — Sun Belt versus Rust Belt — rather than by climate itself, reinforcing that the simple cross-sectional regressions should not be interpreted causally.**
