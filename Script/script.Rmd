@@ -4,6 +4,7 @@ author:
   name: Ahsan Senan
   affiliation: Oregon State University
 date: "10 June 2026"
+note: "I am going to use Claude's latest model, Fable 5, to complete this assignment."
 output:
   html_document:
     theme: flatly
@@ -66,7 +67,7 @@ pacman::p_load(tidyverse, exactextractr, fixest, ggspatial, here, mapview, sf, t
 The following chunks will set up the file structure for the assignment. Adjust to make sure it matches your working directory. 
 
 ```{r set_direc, output=FALSE}
-#setwd(here("Data"))
+setwd(here("Data"))
 
 # set up folders
 if (!dir.exists("raw_data")) dir.create("raw_data")
@@ -155,11 +156,12 @@ For the first part, read in the county shapefile. Print its output.
 
 *Hint: The relevant function is sf::read_sf().*
 
-```{r}
+```{r, cache=FALSE}
 counties <- read_sf("raw_data/census")
 
 mapview(counties)
 ```
+
 **This shows all the counties in USA.**
 
 
@@ -171,10 +173,11 @@ We will limit attention to the contiguous United States. Investigate if there ar
 ```{r}
 unique(counties$STATE_NAME)
 ```
+
 **There are three states that are not part of contiguous USA: Puerto Rico, Hawaii, and Alaska.**
 
-```{r}
-USA <- counties %>% 
+```{r, cache=FALSE}
+USA <- counties %>%
   filter(STATE_NAME %ni% c("Puerto Rico", "Hawaii", "Alaska"))
 
 mapview(USA)
@@ -183,6 +186,7 @@ ggplot(data = USA) +
   geom_sf() +
   theme_minimal()
 ```
+
 **We now have a dataset, USA, which only includes the contiguous USA.**
 
 
@@ -194,6 +198,7 @@ What coordinate reference system are the data in? How do you know?
 ```{r}
 st_crs(USA)
 ```
+
 **We are using the NAD83 CRS.**
 
 
@@ -202,7 +207,7 @@ st_crs(USA)
 
 Reproject the county data into a flat projection. I suggest US Albers Equal Area Conic ("EPSG:5070"). While you are at it, arrange the data by `GEOID`, which is the 5-digit county FIPS code. You should be able to pipe it so it is one command. Confirm the coordinate reference system with `st_crs()`. 
 
-```{r}
+```{r, cache=FALSE}
 EPSG_USA <- USA %>%
   st_transform("EPSG:5070") %>%
   arrange(GEOID)
@@ -239,7 +244,10 @@ climate_df <- lapply(months, get_climate) %>% bind_rows()
 
 climate_df
 ```
+
 **The function reads the climate normal and 2025 temperature rasters for a given month, transforms the counties into the rasters' coordinate reference system, and computes the area-weighted county mean with exact_extract(). Applying it over January and July gives 6,216 rows = 3,108 counties x 2 months.**
+
+
 
 ### (1f) Spatial object
 
@@ -251,7 +259,10 @@ county_sf <- EPSG_USA %>%
 
 county_sf %>% select(GEOID, NAME, month, tmax_normal, tmax_2025)
 ```
+
 **I store the spatial data in long format (one row per county x month, so two rows per county). This makes mapping easy, since I can filter to a month and map a single column. For the regressions in part (3), I will pivot to wide format so that each county is one observation.**
+
+
 
 ## (2) Presenting your data
 
@@ -269,7 +280,10 @@ ggplot(county_sf %>% filter(month == "01")) +
   theme_void() +
   theme(plot.title = element_text(hjust = 0.5))
 ```
+
 **The harshest winters are in the northern Plains and Upper Midwest (North Dakota and northern Minnesota, where the January normal maximum temperature is around -10°C) along with the northern Rockies and northern New England.**
+
+
 
 ### (2b) July climate normal
 
@@ -283,7 +297,10 @@ ggplot(county_sf %>% filter(month == "07")) +
   theme_void() +
   theme(plot.title = element_text(hjust = 0.5))
 ```
+
 **The mildest summers are in the high-elevation Rocky Mountain counties of Colorado (e.g., San Juan and Lake counties, with July normal maximum temperatures around 19-20°C) and along the Pacific coast (e.g., San Francisco).**
+
+
 
 ### (2c) January 2025
 
@@ -300,7 +317,10 @@ ggplot(county_sf %>% filter(month == "01")) +
   theme_void() +
   theme(plot.title = element_text(hjust = 0.5))
 ```
+
 **January 2025 was colder than the normal for most of the country (about 2°C below on average; only 11% of counties were warmer than normal). The relatively warm areas were on the West Coast, especially California.**
+
+
 
 ### (2d) July 2025
 
@@ -314,7 +334,10 @@ ggplot(county_sf %>% filter(month == "07")) +
   theme_void() +
   theme(plot.title = element_text(hjust = 0.5))
 ```
+
 **July 2025 was warmer than the normal for about 75% of counties (about 0.6°C above on average). The Northeast — especially Pennsylvania and New York — had the relatively warmest July, while parts of the West and the northern Plains were cooler than normal.**
+
+
 
 ## (3) Relating population growth to climate
 
@@ -332,7 +355,10 @@ county_df <- county_sf %>%
 
 county_df
 ```
+
 **I drop the geometry, pivot to wide format so each county is one row, merge on the population data, and compute the percent population change from 2000 to 2020.**
+
+
 
 ### (3b) Regressing population change on climate
 
@@ -346,7 +372,10 @@ reg_both <- feols(pop_change ~ tmax_normal_01 + I(tmax_normal_01^2) +
 
 etable(reg_jan, reg_jul, reg_both)
 ```
+
 **Counties with warmer January normals grew faster: the January terms are positive and significant, and they stay significant when July is included, while the July terms mostly lose significance. This is consistent with people moving toward places with mild winters (e.g., the Sun Belt). But these are purely cross-sectional correlations — climate is correlated with many other county characteristics (amenities, coasts, industry) — so we cannot give the coefficients a causal interpretation, and the R-squared is small.**
+
+
 
 ### (3c) Investigating "warming" and population growth
 
@@ -365,7 +394,10 @@ reg_w_both <- feols(pop_change ~ warming_01 + warming_07, data = county_df)
 
 etable(reg_w01, reg_w07, reg_w_both)
 ```
+
 **July "warming" is positively and significantly correlated with population change, while January "warming" is not. But this is not evidence of anything about warming and population growth. The measure is a single year's weather anomaly, not a climate trend, and the timing is backwards: the 2025 anomaly happened after the 2000-2020 population change. The correlation just reflects that the places that happened to have a warm July 2025 (e.g., the Northeast) also happened to grow, and the R-squared is essentially zero.**
+
+
 
 ### (3d) A more sophisticated approach
 
@@ -378,4 +410,7 @@ reg_fe <- feols(pop_change ~ tmax_normal_01 + I(tmax_normal_01^2) +
 
 etable(reg_both, reg_fe)
 ```
+
 **I add state fixed effects and cluster standard errors by state. The fixed effects absorb anything constant within a state (state policy, taxes, regional economic trends), so the climate coefficients are identified only from within-state variation across counties, and clustering accounts for spatially correlated errors within states. Once we compare counties within the same state, all of the climate coefficients become statistically insignificant. This suggests the strong January result in (3b) was driven by broad cross-state (regional) differences — Sun Belt versus Rust Belt — rather than by climate itself, reinforcing that the simple cross-sectional regressions should not be interpreted causally.**
+
+
